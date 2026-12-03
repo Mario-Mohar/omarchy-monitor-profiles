@@ -30,6 +30,9 @@ CONFIG_DIR = os.path.join(
     "omarchy", "monitor-profiles")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "profiles.json")
 BACKUP_DIR = os.path.join(CONFIG_DIR, "backups")
+# A real profiles.json is a few KiB. Anything past this is not ours to parse,
+# and `emit` must not spend Hyprland's startup reading it.
+CONFIG_MAX_BYTES = 256 * 1024
 
 # Which profile the running Hyprland actually has applied, plus the lock and
 # trace that go with `sync`. Runtime state, not config: it must not survive a
@@ -236,10 +239,31 @@ def sanitize_monitors(raw):
     return monitors
 
 
+def read_config_text():
+    """profiles.json as text, or None if it is not a small regular file.
+
+    `emit` runs synchronously while Hyprland loads its config, so a FIFO, a
+    device or a huge file in place of profiles.json must not stall it.
+    O_NONBLOCK keeps a FIFO from blocking the open, the fstat check rejects
+    anything that is not a regular file, and the read is capped either way.
+    """
+    fd = os.open(CONFIG_PATH, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > CONFIG_MAX_BYTES:
+            return None
+        data = handle.read(CONFIG_MAX_BYTES + 1)
+    if len(data) > CONFIG_MAX_BYTES:
+        return None
+    return data.decode("utf-8")
+
+
 def load():
     try:
-        with open(CONFIG_PATH, "r") as handle:
-            return sanitize(json.load(handle))
+        text = read_config_text()
+        if text is None:
+            return blank_config()
+        return sanitize(json.loads(text))
     except (OSError, ValueError):
         return blank_config()
 

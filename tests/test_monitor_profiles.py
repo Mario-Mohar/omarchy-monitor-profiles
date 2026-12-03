@@ -328,6 +328,35 @@ def test_load_survives_a_broken_file(mp):
     assert mp.load()["profiles"] == mp.blank_config()["profiles"]
 
 
+def test_load_ignores_a_fifo_instead_of_blocking(mp):
+    os.makedirs(mp.CONFIG_DIR, exist_ok=True)
+    os.mkfifo(mp.CONFIG_PATH)
+    assert mp.load()["profiles"] == mp.blank_config()["profiles"]
+
+
+def test_load_ignores_a_directory(mp):
+    os.makedirs(mp.CONFIG_PATH)
+    assert mp.load()["profiles"] == mp.blank_config()["profiles"]
+
+
+def test_load_ignores_an_oversized_file(mp):
+    os.makedirs(mp.CONFIG_DIR, exist_ok=True)
+    config = {"profiles": [{"id": "desk", "name": "Desk", "match": ["DP-1"]}], "active": "desk"}
+    with open(mp.CONFIG_PATH, "w") as handle:
+        json.dump(config, handle)
+        handle.write(" " * (mp.CONFIG_MAX_BYTES + 1))
+    assert mp.load()["active"] == mp.blank_config()["active"]
+
+
+def test_load_reads_a_profile_file_through_a_symlink(mp, tmp_path):
+    os.makedirs(mp.CONFIG_DIR, exist_ok=True)
+    real = tmp_path / "dotfiles.json"
+    real.write_text(json.dumps({"profiles": [{"id": "desk", "name": "Desk", "match": ["DP-1"]}],
+                                "active": "desk"}))
+    os.symlink(real, mp.CONFIG_PATH)
+    assert mp.load()["active"] == "desk"
+
+
 def test_save_then_load_round_trips(mp):
     config = mp.sanitize({"profiles": [{"id": "desk", "name": "Desk", "match": ["DP-1"]}],
                           "active": "desk"})
